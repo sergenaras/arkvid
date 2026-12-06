@@ -66,7 +66,8 @@ const (
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
 
-	wmDestroy      = 0x0002
+	wmNull        = 0x0000
+	wmDestroy     = 0x0002
 	wmClose        = 0x0010
 	wmCommand      = 0x0111
 	wmUser         = 0x0400
@@ -312,6 +313,8 @@ func showContextMenu(hwnd uintptr) {
 		hwnd,
 		0,
 	)
+	// MSDN requirement so clicking outside the popup menu dismisses it cleanly.
+	_, _, _ = procPostMessageW.Call(hwnd, wmNull, 0, 0)
 
 	activeMu.Lock()
 	opts := activeOpts
@@ -346,14 +349,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case wmTrayIcon:
 		switch lParam {
-		case wmLButtonUp, wmLButtonDbl:
-			activeMu.Lock()
-			u := activeOpts.WebURL
-			activeMu.Unlock()
-			if u != "" {
-				OpenURL(u)
-			}
-		case wmRButtonUp, wmContextMenu:
+		case wmLButtonUp, wmLButtonDbl, wmRButtonUp, wmContextMenu:
 			showContextMenu(hwnd)
 		}
 		return 0

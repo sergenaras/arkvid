@@ -3,11 +3,12 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // Version is the application version displayed in CLI and Web UI footer.
 // Overridden automatically by GitHub Actions release builds via -ldflags.
-var Version = "0.3.1"
+var Version = "0.3.2"
 
 // DefaultGitHubRepo is the upstream repository used for self-updates.
 var DefaultGitHubRepo = "sergenaras/arkvid"
@@ -47,7 +48,7 @@ func Default() Config {
 	cookiesFile := os.Getenv("ARKVID_COOKIES_FILE")
 	whisperBin := os.Getenv("ARKVID_WHISPER_BIN")
 	if whisperBin == "" {
-		whisperBin = "whisper-cli"
+		whisperBin = resolveBundledTool("whisper-cli")
 	}
 	return Config{
 		ArchiveDir:        archiveDir,
@@ -58,12 +59,36 @@ func Default() Config {
 		SleepSeconds:      2,
 		JSRuntime:         "auto",
 		TranscodeFallback: true,
-		YTDLPPath:         "yt-dlp",
-		FFmpegPath:        "ffmpeg",
-		FFprobePath:       "ffprobe",
+		YTDLPPath:         resolveBundledTool("yt-dlp"),
+		FFmpegPath:        resolveBundledTool("ffmpeg"),
+		FFprobePath:       resolveBundledTool("ffprobe"),
 		WhisperPath:       whisperBin,
 		Concurrency:       1,
 	}
+}
+
+// resolveBundledTool returns the explicit path inside <exe_dir>/tools/ when present
+// (handling .exe automatically on Windows), falling back to the bare command name in PATH.
+func resolveBundledTool(name string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return name
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	toolsDir := filepath.Join(filepath.Dir(exe), "tools")
+	candidates := []string{name}
+	if runtime.GOOS == "windows" {
+		candidates = []string{name + ".exe", name}
+	}
+	for _, c := range candidates {
+		full := filepath.Join(toolsDir, c)
+		if st, err := os.Stat(full); err == nil && !st.IsDir() {
+			return full
+		}
+	}
+	return name
 }
 
 // EnsureDirs creates the archive root, staging, and models directories if they do not exist.
