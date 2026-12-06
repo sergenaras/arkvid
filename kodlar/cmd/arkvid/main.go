@@ -23,16 +23,25 @@ import (
 	"arkvid/internal/source"
 	"arkvid/internal/source/youtube"
 	"arkvid/internal/transcribe"
+	"arkvid/internal/tray"
 	"arkvid/internal/updater"
 )
 
 var version = config.Version
 
 func main() {
+	tray.AttachConsoleIfCLI()
 	prependBundledToolsToPath()
 	updater.CleanupOldBinary()
 
 	if len(os.Args) < 2 {
+		// On Windows, double-clicking arkvid.exe launches the Web UI & system tray directly.
+		if tray.Supported() {
+			if err := cmdServe([]string{"--open"}); err != nil {
+				os.Exit(1)
+			}
+			return
+		}
 		printUsage()
 		os.Exit(1)
 	}
@@ -155,13 +164,38 @@ func cmdDoctor(args []string) error {
 func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	cfg := config.Default()
+	// On Windows GUI launch, default archive/models/config folders next to arkvid.exe
+	// so double-clicking from a shortcut or Explorer always finds the portable vault.
+	if tray.Supported() {
+		if exeDir := executableDir(); exeDir != "" {
+			if os.Getenv("ARKVID_DIR") == "" {
+				cfg.ArchiveDir = filepath.Join(exeDir, "archive")
+			}
+			if os.Getenv("ARKVID_MODELS_DIR") == "" {
+				cfg.ModelsDir = filepath.Join(exeDir, "models")
+			}
+			if os.Getenv("ARKVID_COOKIES_FILE") == "" {
+				cfg.CookiesFile = filepath.Join(exeDir, "config", "cookies.txt")
+			}
+		}
+	}
+	var openBrowser bool
 	fs.StringVar(&cfg.ArchiveDir, "dir", cfg.ArchiveDir, "Arşiv kök dizini")
 	fs.StringVar(&cfg.ListenAddr, "addr", cfg.ListenAddr, "Dinlenecek HTTP adresi")
 	fs.IntVar(&cfg.MaxHeight, "max-height", cfg.MaxHeight, "Maksimum video yüksekliği (örn. 1080, 720)")
 	fs.StringVar(&cfg.CookiesFromBrowser, "cookies", cfg.CookiesFromBrowser, "Tarayıcı çerezleri (chrome, firefox, safari)")
 	fs.IntVar(&cfg.SleepSeconds, "sleep", cfg.SleepSeconds, "İstekler arası bekleme (saniye)")
 	fs.BoolVar(&cfg.TranscodeFallback, "transcode-fallback", cfg.TranscodeFallback, "H.264 yoksa ffmpeg ile H.264 MP4'e dönüştür")
+	fs.BoolVar(&openBrowser, "open", false, "Başlatıldığında tarayıcıda web arayüzünü otomatik aç")
 	_ = fs.Parse(args)
+
+	webURL := browserURL(cfg.ListenAddr)
+
+	// Single-instance check: if arkvid is already running on this address, just open the browser.
+	if openBrowser && isServerAlive(webURL) {
+		tray.OpenURL(webURL)
+		return nil
+	}
 
 	store, archiver, qm, err := setupRuntime(cfg)
 	if err != nil {
@@ -197,12 +231,45 @@ func cmdServe(args []string) error {
 
 	absDir, _ := cfg.AbsArchiveDir()
 	fmt.Printf("arkvid %s çalışıyor\n", version)
-	fmt.Printf("  Web Arayüzü : http://%s\n", cfg.ListenAddr)
+	fmt.Printf("  Web Arayüzü : %s\n", webURL)
 	fmt.Printf("  Arşiv Dizini: %s\n", absDir)
 	fmt.Println("Durdurmak için Ctrl+C tuşlayın.")
 
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	srvErrCh := make(chan error, 1)
+	go func() {
+		err := httpSrv.ListenAndServe()
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			srvErrCh <- err
+			stop()
+			return
+		}
+		srvErrCh <- nil
+	}()
+
+	if openBrowser {
+		go func() {
+			for i := 0; i < 40; i++ {
+				if isServerAlive(webURL) {
+					tray.OpenURL(webURL)
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}()
+	}
+
+	if tray.Supported() {
+		tray.Run(ctx, tray.Options{
+			Tooltip:    fmt.Sprintf("arkvid v%s — Çevrimdışı Video Arşivi", version),
+			WebURL:     webURL,
+			ArchiveDir: absDir,
+			OnQuit:     stop,
+		})
+	}
+
+	srvErr := <-srvErrCh
+	if srvErr != nil {
+		return srvErr
 	}
 	if restartRequested.Load() {
 		_ = store.Close()
@@ -210,6 +277,38 @@ func cmdServe(args []string) error {
 		return updater.RestartSelf()
 	}
 	return nil
+}
+
+func browserURL(listenAddr string) string {
+	addr := strings.TrimSpace(listenAddr)
+	if strings.HasPrefix(addr, ":") {
+		return "http://127.0.0.1" + addr
+	}
+	if strings.HasPrefix(addr, "0.0.0.0:") {
+		return "http://127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	}
+	return "http://" + addr
+}
+
+func isServerAlive(webURL string) bool {
+	c := &http.Client{Timeout: 400 * time.Millisecond}
+	resp, err := c.Get(webURL + "/api/version")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
 }
 
 func cmdUpdate(args []string) error {

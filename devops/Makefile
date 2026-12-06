@@ -18,7 +18,7 @@ build-all:
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-darwin-amd64  ./cmd/arkvid
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-linux-amd64   ./cmd/arkvid
 	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-linux-arm64   ./cmd/arkvid
-	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o $(DIST_DIR)/$(BINARY)-windows-amd64.exe ./cmd/arkvid
+	cd $(SRC_DIR) && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o $(DIST_DIR)/$(BINARY)-windows-amd64.exe ./cmd/arkvid
 	@ls -lh $(DIST_DIR)
 
 doctor: build

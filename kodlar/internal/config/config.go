@@ -7,7 +7,7 @@ import (
 
 // Version is the application version displayed in CLI and Web UI footer.
 // Overridden automatically by GitHub Actions release builds via -ldflags.
-var Version = "0.3.0"
+var Version = "0.3.1"
 
 // DefaultGitHubRepo is the upstream repository used for self-updates.
 var DefaultGitHubRepo = "sergenaras/arkvid"

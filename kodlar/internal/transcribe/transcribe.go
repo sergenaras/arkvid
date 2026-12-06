@@ -23,6 +23,7 @@ import (
 	"arkvid/internal/archive"
 	"arkvid/internal/config"
 	"arkvid/internal/db"
+	"arkvid/internal/procutil"
 	"arkvid/internal/subtitle"
 )
 
@@ -607,6 +608,7 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 			wavPath,
 		}
 		ffCmd := exec.CommandContext(jobCtx, m.ffmpegBin(), ffArgs...)
+		procutil.HideWindow(ffCmd)
 		var ffErr bytes.Buffer
 		ffCmd.Stderr = &ffErr
 		if err := ffCmd.Run(); err != nil {
@@ -708,6 +710,7 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 
 func (m *Manager) runWhisperChunk(ctx context.Context, args []string, onPct func(float64)) (string, error) {
 	cmd := exec.CommandContext(ctx, m.whisperBin(), args...)
+	procutil.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err

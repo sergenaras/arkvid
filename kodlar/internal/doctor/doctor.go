@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"arkvid/internal/procutil"
 )
 
 // Status represents the health of an external dependency.
@@ -207,6 +209,7 @@ func runVersion(ctx context.Context, path string, args ...string) (string, error
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, path, args...)
+	procutil.HideWindow(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

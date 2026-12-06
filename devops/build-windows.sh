@@ -13,10 +13,10 @@ fi
 
 mkdir -p "$TOOLS_DIR"
 
-echo "==> [1/6] arkvid.exe (Windows amd64, sıfır-CGO) derleniyor..."
+echo "==> [1/6] arkvid.exe (Windows amd64, sıfır-CGO, windowsgui + System Tray) derleniyor..."
 (
   cd "$ROOT_DIR/kodlar"
-  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$OUT_DIR/arkvid.exe" ./cmd/arkvid
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o "$OUT_DIR/arkvid.exe" ./cmd/arkvid
 )
 
 if [[ "$FORCE" -eq 1 || ! -f "$TOOLS_DIR/yt-dlp.exe" ]]; then
@@ -95,34 +95,7 @@ echo "==> [6/6] Windows başlatıcıları (.bat) ve ZIP paketi oluşturuluyor...
 
 cat >"$OUT_DIR/arkvid-baslat.bat" <<'EOF'
 @echo off
-chcp 65001 >nul
-setlocal
-
-set "BASE=%~dp0"
-set "ARKVID_DIR=%BASE%archive"
-set "ARKVID_MODELS_DIR=%BASE%models"
-set "ARKVID_CONFIG_DIR=%BASE%config"
-set "ARKVID_COOKIES_FILE=%BASE%config\cookies.txt"
-if "%ARKVID_PORT%"=="" set "ARKVID_PORT=8080"
-set "ARKVID_ADDR=127.0.0.1:%ARKVID_PORT%"
-
-if not exist "%ARKVID_DIR%" mkdir "%ARKVID_DIR%"
-if not exist "%ARKVID_MODELS_DIR%" mkdir "%ARKVID_MODELS_DIR%"
-if not exist "%ARKVID_CONFIG_DIR%" mkdir "%ARKVID_CONFIG_DIR%"
-
-echo ========================================================
-echo   arkvid - Cevrimdisi Video Arsivi (Windows x64)
-echo ========================================================
-echo   Web Arayuzu : http://127.0.0.1:%ARKVID_PORT%
-echo   Arsiv Yolu  : %ARKVID_DIR%
-echo   Modeller    : %ARKVID_MODELS_DIR%
-echo   Kapatmak icin bu pencereyi kapatin veya Ctrl+C basin.
-echo ========================================================
-echo.
-
-start "" "http://127.0.0.1:%ARKVID_PORT%"
-"%BASE%arkvid.exe" serve --dir "%ARKVID_DIR%" --addr "%ARKVID_ADDR%"
-pause
+start "" "%~dp0arkvid.exe"
 EOF
 
 cat >"$OUT_DIR/arkvid-doctor.bat" <<'EOF'
@@ -134,28 +107,29 @@ pause
 EOF
 
 cat >"$OUT_DIR/NASIL-KULLANILIR.txt" <<'EOF'
-arkvid — Taşınabilir Windows x64 Paketi
-=======================================
+arkvid — Taşınabilir Windows x64 Paketi (System Tray + Web Arayüzü)
+===================================================================
 
 Kurulum gerektirmez. Bu klasörü doğrudan bilgisayarınıza veya harici bir diske kopyalayabilirsiniz.
 
 Başlatmak için:
-  1. "arkvid-baslat.bat" dosyasına çift tıklayın.
-  2. Tarayıcınız otomatik olarak http://127.0.0.1:8080 adresinde açılacaktır.
-  3. Durdurmak için açılan siyah komut penceresini kapatın veya Ctrl+C tuşlayın.
+  1. Doğrudan "arkvid.exe" dosyasına çift tıklayın (siyah konsol penceresi açılmaz).
+  2. Tarayıcınız otomatik olarak http://127.0.0.1:8080 adresinde açılır.
+  3. Sağ alttaki Windows bildirim alanında (System Tray) "AV" ikonu görünür:
+     - Sol tık: Web arayüzünü yeniden açar.
+     - Sağ tık: "Web Arayüzünü Aç", "Arşiv Klasörünü Aç" veya "Çıkış".
 
-Arşiv ve Modeller:
+Arşiv, Modeller ve Otomatik Güncelleme:
   - İndirilen videolar bu klasördeki "archive\" dizinine kaydedilir.
   - Çevrimdışı AI transkript modelleri (ggml-*.bin) "models\" dizininde saklanır.
-  - Mac'teki mevcut "archive" ve "models" klasörlerinizi doğrudan bu klasörün içine
-    kopyalarsanız tüm videolarınız, izleme geçmişiniz ve modelleriniz aynen açılır!
+  - Yeni sürüm çıktığında web arayüzündeki "Güncelleme var" rozetinden tek tıkla güncellenir.
 
 Komut Satırı Kullanımı (PowerShell / CMD):
   .\arkvid.exe doctor
+  .\arkvid.exe update
   .\arkvid.exe add --dir .\archive "https://www.youtube.com/watch?v=VIDEO_ID"
   .\arkvid.exe search --dir .\archive "aranacak kelime"
   .\arkvid.exe verify --dir .\archive
-  .\arkvid.exe reindex --dir .\archive
 EOF
 
 rm -f "$ZIP_PATH"

@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"arkvid/internal/config"
+	"arkvid/internal/procutil"
 	"arkvid/internal/source"
 )
 
@@ -54,7 +55,9 @@ func (a *Adapter) CanHandle(rawURL string) bool {
 func (a *Adapter) detectCapabilities(ctx context.Context) {
 	a.capOnce.Do(func() {
 		// Check if yt-dlp supports --js-runtimes (introduced in late 2025).
-		out, err := exec.CommandContext(ctx, a.ytdlpBin(), "--help").CombinedOutput()
+		hCmd := exec.CommandContext(ctx, a.ytdlpBin(), "--help")
+		procutil.HideWindow(hCmd)
+		out, err := hCmd.CombinedOutput()
 		if err == nil && strings.Contains(string(out), "--js-runtimes") {
 			a.supportsJSRt = true
 		}
@@ -144,6 +147,7 @@ func (a *Adapter) Probe(ctx context.Context, rawURL string, opts source.Download
 	)
 
 	cmd := exec.CommandContext(ctx, a.ytdlpBin(), args...)
+	procutil.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -484,6 +488,7 @@ func (a *Adapter) fetchMetadata(ctx context.Context, itemURL string, opts source
 		itemURL,
 	)
 	cmd := exec.CommandContext(ctx, a.ytdlpBin(), args...)
+	procutil.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -565,6 +570,7 @@ func normalizeLangCode(code string) string {
 
 func (a *Adapter) runYTDLPWithProgress(ctx context.Context, args []string, title string, emit func(source.ProgressEvent)) error {
 	cmd := exec.CommandContext(ctx, a.ytdlpBin(), args...)
+	procutil.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -626,6 +632,7 @@ func (a *Adapter) runYTDLPWithProgress(ctx context.Context, args []string, title
 
 func (a *Adapter) runYTDLPQuiet(ctx context.Context, args []string) error {
 	cmd := exec.CommandContext(ctx, a.ytdlpBin(), args...)
+	procutil.HideWindow(cmd)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -654,6 +661,7 @@ func (a *Adapter) probeCodecs(ctx context.Context, path string) (vCodec, aCodec 
 		"-show_streams",
 		path,
 	)
+	procutil.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", "", 0, 0
@@ -732,6 +740,7 @@ func (a *Adapter) ensureUniversalMP4(ctx context.Context, src, dst string, trans
 	}
 
 	cmd := exec.CommandContext(ctx, a.ffmpegBin(), ffArgs...)
+	procutil.HideWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
