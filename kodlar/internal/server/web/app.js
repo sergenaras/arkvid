@@ -1124,6 +1124,7 @@
     }
     await loadDoctor();
     await loadTranscribeState();
+    checkForUpdates(false);
   }
 
   function statCard(label, value) {
@@ -1152,19 +1153,28 @@
     const statusEl = $('#update-status');
     const notesEl = $('#update-notes');
     const actionsEl = $('#update-actions');
+    const toolsWrap = $('#update-tools-wrap');
+    const toolsChk = $('#opt-update-tools');
     const pill = $('#footer-update-pill');
     if (!silent && statusEl) statusEl.textContent = 'GitHub Releases kontrol ediliyor…';
 
     try {
       const res = await api('/api/update/check');
       const sbBadge = $('#sidebar-update-badge');
+
+      if (toolsWrap && toolsChk) {
+        const hasPortable = !!res.portable_zip_url;
+        toolsWrap.hidden = !hasPortable;
+        if (hasPortable && res.tools_missing) toolsChk.checked = true;
+      }
+
       if (res.update_available) {
         if (pill) {
           pill.textContent = `Güncelleme var: v${res.latest_version}`;
           pill.hidden = false;
         }
         if (sbBadge) sbBadge.hidden = false;
-        if (statusEl) statusEl.textContent = `✓ ${res.message} (${res.asset_name})`;
+        if (statusEl) statusEl.textContent = `✓ ${res.message}`;
         if (notesEl) {
           notesEl.textContent = res.release_notes || 'Sürüm notu eklenmemiş.';
           notesEl.hidden = false;
@@ -1177,7 +1187,8 @@
         if (sbBadge) sbBadge.hidden = true;
         if (!silent && statusEl) statusEl.textContent = `✓ ${res.message}`;
         if (notesEl) notesEl.hidden = true;
-        if (actionsEl) actionsEl.hidden = true;
+        // Still allow refreshing tools/ from latest GitHub release on Windows if user wants
+        if (actionsEl) actionsEl.hidden = !(res.portable_zip_url && toolsChk && toolsChk.checked);
       }
     } catch (err) {
       if (!silent && statusEl) statusEl.textContent = `Kontrol edilemedi: ${err.message}`;
@@ -1187,13 +1198,19 @@
   async function applySelfUpdate() {
     const btn = $('#btn-apply-update');
     const statusEl = $('#update-status');
+    const includeTools = !!($('#opt-update-tools') && $('#opt-update-tools').checked);
     btn.disabled = true;
-    btn.textContent = 'İndiriliyor & SHA-256 Doğrulanıyor…';
-    statusEl.textContent = 'Yeni sürüm indiriliyor ve SHA-256 doğrulaması yapılıyor…';
+    btn.textContent = includeTools ? 'Tam Paket İndiriliyor & Doğrulanıyor…' : 'İndiriliyor & SHA-256 Doğrulanıyor…';
+    statusEl.textContent = includeTools
+      ? 'GitHub son sürümü + tools/ paketi indiriliyor ve SHA-256 doğrulanıyor…'
+      : 'Yeni sürüm indiriliyor ve SHA-256 doğrulaması yapılıyor…';
     try {
-      const res = await api('/api/update/apply', { method: 'POST' });
+      const res = await api('/api/update/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ include_tools: includeTools }),
+      });
       statusEl.textContent = `✓ ${res.message} Sunucu yeniden başlatılıyor, sayfa otomatik yenilenecek…`;
-      // Poll /api/version until restarted server responds, then reload!
       for (let i = 0; i < 30; i++) {
         await new Promise((r) => setTimeout(r, 1000));
         try {
@@ -1209,6 +1226,23 @@
       statusEl.textContent = `Güncelleme hatası: ${err.message}`;
       btn.disabled = false;
       btn.textContent = 'Şimdi Güncelle & Yeniden Başlat';
+    }
+  }
+
+  async function updateYTDLP() {
+    const btn = $('#btn-update-ytdlp');
+    const statusEl = $('#update-status');
+    btn.disabled = true;
+    btn.textContent = 'yt-dlp İndiriliyor…';
+    try {
+      const res = await api('/api/update/ytdlp', { method: 'POST' });
+      statusEl.textContent = `✓ ${res.message}`;
+      await loadDoctor();
+    } catch (err) {
+      statusEl.textContent = `yt-dlp güncelleme hatası: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'yt-dlp Güncelle';
     }
   }
 
@@ -1661,10 +1695,13 @@
 
     $('#btn-check-update').addEventListener('click', () => checkForUpdates(false));
     $('#btn-apply-update').addEventListener('click', applySelfUpdate);
+    $('#btn-update-ytdlp').addEventListener('click', updateYTDLP);
+    $('#opt-update-tools').addEventListener('change', (e) => {
+      if (e.target.checked) $('#update-actions').hidden = false;
+    });
     $('#footer-update-pill').addEventListener('click', () => {
       state.navKey = 'system';
       switchView('system');
-      checkForUpdates(false);
       setTimeout(() => $('#update-panel')?.scrollIntoView({ behavior: 'smooth' }), 100);
     });
 

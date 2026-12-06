@@ -1321,6 +1321,15 @@ mark {
 .footer-update-pill:hover { background: var(--accent); color: var(--accent-text); }
 
 .update-status { font-size: 0.88rem; margin-bottom: 0.5rem; }
+.update-tools-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  margin: 0.55rem 0;
+  cursor: pointer;
+}
+.update-tools-wrap[hidden] { display: none; }
 .update-notes {
   background: var(--bg);
   border: 1px solid var(--border);

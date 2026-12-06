@@ -101,6 +101,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/update/check", s.handleUpdateCheck)
 	s.mux.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
+	s.mux.HandleFunc("POST /api/update/ytdlp", s.handleUpdateYTDLP)
 
 	// Media streaming endpoints (HTTP Range supported natively via http.ServeContent)
 	s.mux.HandleFunc("GET /media/{id}/video", s.handleMediaVideo)
@@ -776,7 +777,11 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
-	res, err := s.updater.Apply(r.Context())
+	var opts updater.ApplyOptions
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&opts)
+	}
+	res, err := s.updater.ApplyWithOptions(r.Context(), opts)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -788,6 +793,19 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 			s.onRestart()
 		}()
 	}
+}
+
+func (s *Server) handleUpdateYTDLP(w http.ResponseWriter, r *http.Request) {
+	ver, err := s.updater.UpdateYTDLP(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": ver,
+		"message": fmt.Sprintf("yt-dlp güncellendi (%s)", ver),
+	})
 }
 
 // --- Media Serving (HTTP Range capable & Path-Traversal Safe) ---

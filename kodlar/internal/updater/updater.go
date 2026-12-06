@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"archive/zip"
 	"bufio"
 	"context"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"arkvid/internal/config"
+	"arkvid/internal/procutil"
 )
 
 // CheckResult describes whether a newer GitHub Release is available for this platform.
@@ -31,13 +34,24 @@ type CheckResult struct {
 	AssetName       string `json:"asset_name"`
 	AssetURL        string `json:"asset_url,omitempty"`
 	AssetSize       int64  `json:"asset_size,omitempty"`
+	PortableZipName string `json:"portable_zip_name,omitempty"`
+	PortableZipURL  string `json:"portable_zip_url,omitempty"`
+	PortableZipSize int64  `json:"portable_zip_size,omitempty"`
+	ToolsMissing    bool   `json:"tools_missing"`
 	ChecksumsURL    string `json:"checksums_url,omitempty"`
 	Message         string `json:"message,omitempty"`
+}
+
+// ApplyOptions configures how an update is applied.
+type ApplyOptions struct {
+	IncludeTools bool `json:"include_tools"`
+	Force        bool `json:"force"`
 }
 
 // ApplyResult summarizes a completed binary self-update.
 type ApplyResult struct {
 	Updated         bool   `json:"updated"`
+	ToolsUpdated    bool   `json:"tools_updated"`
 	OldVersion      string `json:"old_version"`
 	NewVersion      string `json:"new_version"`
 	SHA256          string `json:"sha256,omitempty"`
@@ -135,11 +149,23 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 	res.ReleaseNotes = strings.TrimSpace(rel.Body)
 	res.PublishedAt = rel.PublishedAt
 
+	portableName := ""
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		portableName = "arkvid-windows-amd64-portable.zip"
+		res.ToolsMissing = areWindowsToolsMissing()
+	}
+
 	for _, a := range rel.Assets {
 		switch a.Name {
 		case assetName:
 			res.AssetURL = a.BrowserDownloadURL
 			res.AssetSize = a.Size
+		case portableName:
+			if portableName != "" {
+				res.PortableZipName = a.Name
+				res.PortableZipURL = a.BrowserDownloadURL
+				res.PortableZipSize = a.Size
+			}
 		case "SHA256SUMS":
 			res.ChecksumsURL = a.BrowserDownloadURL
 		}
@@ -148,6 +174,9 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 	if CompareSemver(res.CurrentVersion, res.LatestVersion) < 0 {
 		res.UpdateAvailable = true
 		res.Message = fmt.Sprintf("Yeni sürüm mevcut: v%s (mevcut: v%s)", res.LatestVersion, res.CurrentVersion)
+	} else if res.ToolsMissing && res.PortableZipURL != "" {
+		res.UpdateAvailable = true
+		res.Message = fmt.Sprintf("Sürüm güncel (v%s) ancak yardımcı araçlar (tools/) eksik — GitHub paketinden kurulabilir.", res.CurrentVersion)
 	} else {
 		res.Message = fmt.Sprintf("En güncel sürümü kullanıyorsunuz (v%s)", res.CurrentVersion)
 	}
@@ -157,11 +186,18 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 // Apply downloads the latest release binary, verifies its SHA-256 against SHA256SUMS,
 // and atomically replaces the currently running executable.
 func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
+	return u.ApplyWithOptions(ctx, ApplyOptions{})
+}
+
+// ApplyWithOptions applies the latest GitHub Release; on Windows it can also extract
+// and update the bundled tools/ folder from arkvid-windows-amd64-portable.zip when
+// IncludeTools is true or tools/ is missing.
+func (u *Updater) ApplyWithOptions(ctx context.Context, opts ApplyOptions) (ApplyResult, error) {
 	chk, err := u.Check(ctx)
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	if !chk.UpdateAvailable {
+	if !chk.UpdateAvailable && !opts.Force && !(opts.IncludeTools && chk.PortableZipURL != "") {
 		return ApplyResult{
 			Updated:    false,
 			OldVersion: chk.CurrentVersion,
@@ -169,20 +205,10 @@ func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
 			Message:    chk.Message,
 		}, nil
 	}
-	if chk.AssetURL == "" {
-		return ApplyResult{}, fmt.Errorf("v%s sürümünde bu platform (%s) için derlenmiş dosya bulunamadı", chk.LatestVersion, chk.AssetName)
-	}
 	if chk.ChecksumsURL == "" {
 		return ApplyResult{}, fmt.Errorf("v%s sürümünde SHA256SUMS doğrulama dosyası eksik; güvenlik nedeniyle güncelleme durduruldu", chk.LatestVersion)
 	}
 
-	// 1. Download and parse SHA256SUMS
-	expectedHash, err := u.fetchExpectedSHA256(ctx, chk.ChecksumsURL, chk.AssetName)
-	if err != nil {
-		return ApplyResult{}, err
-	}
-
-	// 2. Resolve current executable path
 	exePath, err := os.Executable()
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("çalışan dosya yolu alınamadı: %w", err)
@@ -192,7 +218,55 @@ func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
 	}
 	exeDir := filepath.Dir(exePath)
 
-	// 3. Download new binary into temp file inside exeDir while computing SHA-256
+	// Full portable ZIP path (Windows with missing tools or explicit IncludeTools)
+	if chk.PortableZipURL != "" && (opts.IncludeTools || chk.ToolsMissing) {
+		expectedHash, err := u.fetchExpectedSHA256(ctx, chk.ChecksumsURL, chk.PortableZipName)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		tmpZip := filepath.Join(exeDir, ".arkvid-portable.tmp.zip")
+		_ = os.Remove(tmpZip)
+		defer os.Remove(tmpZip)
+
+		actualHash, err := u.downloadAndHash(ctx, chk.PortableZipURL, tmpZip)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		if !strings.EqualFold(actualHash, expectedHash) {
+			return ApplyResult{}, fmt.Errorf("SHA-256 doğrulama hatası! Beklenen: %s, İndirilen: %s", expectedHash, actualHash)
+		}
+
+		tmpExe := filepath.Join(exeDir, ".arkvid-update.tmp")
+		_ = os.Remove(tmpExe)
+		if err := extractPortableZip(tmpZip, exeDir, tmpExe); err != nil {
+			_ = os.Remove(tmpExe)
+			return ApplyResult{}, err
+		}
+		if err := replaceExecutable(exePath, tmpExe); err != nil {
+			_ = os.Remove(tmpExe)
+			return ApplyResult{}, fmt.Errorf("arkvid.exe güncellenemedi: %w", err)
+		}
+		return ApplyResult{
+			Updated:         true,
+			ToolsUpdated:    true,
+			OldVersion:      chk.CurrentVersion,
+			NewVersion:      chk.LatestVersion,
+			SHA256:          actualHash,
+			RestartRequired: true,
+			Message:         fmt.Sprintf("v%s → v%s + tüm yardımcı araçlar (tools/) güncellendi (SHA-256 doğrulandı).", chk.CurrentVersion, chk.LatestVersion),
+		}, nil
+	}
+
+	// Standard single-binary update path
+	if chk.AssetURL == "" {
+		return ApplyResult{}, fmt.Errorf("v%s sürümünde bu platform (%s) için derlenmiş dosya bulunamadı", chk.LatestVersion, chk.AssetName)
+	}
+
+	expectedHash, err := u.fetchExpectedSHA256(ctx, chk.ChecksumsURL, chk.AssetName)
+	if err != nil {
+		return ApplyResult{}, err
+	}
+
 	tmpPath := filepath.Join(exeDir, ".arkvid-update.tmp")
 	_ = os.Remove(tmpPath)
 
@@ -202,7 +276,6 @@ func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
 		return ApplyResult{}, err
 	}
 
-	// 4. Cryptographic SHA-256 verification
 	if !strings.EqualFold(actualHash, expectedHash) {
 		_ = os.Remove(tmpPath)
 		return ApplyResult{}, fmt.Errorf("SHA-256 doğrulama hatası! Beklenen: %s, İndirilen: %s", expectedHash, actualHash)
@@ -215,7 +288,6 @@ func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
 		}
 	}
 
-	// 5. Replace executable safely (handles Windows locked-exe rename)
 	if err := replaceExecutable(exePath, tmpPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return ApplyResult{}, fmt.Errorf("ikili dosya güncellenemedi: %w", err)
@@ -229,6 +301,140 @@ func (u *Updater) Apply(ctx context.Context) (ApplyResult, error) {
 		RestartRequired: true,
 		Message:         fmt.Sprintf("v%s → v%s güncellendi (SHA-256 doğrulandı).", chk.CurrentVersion, chk.LatestVersion),
 	}, nil
+}
+
+// UpdateYTDLP downloads the latest official yt-dlp binary into <exe_dir>/tools/
+// so YouTube extractor updates work in one click without reinstalling the app.
+func (u *Updater) UpdateYTDLP(ctx context.Context) (string, error) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	toolsDir := filepath.Join(filepath.Dir(exePath), "tools")
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+		return "", err
+	}
+
+	dlURL := "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+	fileName := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		dlURL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+		fileName = "yt-dlp.exe"
+	}
+
+	dst := filepath.Join(toolsDir, fileName)
+	tmp := dst + ".tmp"
+	_ = os.Remove(tmp)
+
+	if _, err := u.downloadAndHash(ctx, dlURL, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmp, 0o755)
+	}
+	if err := replaceExecutable(dst, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+
+	// Read new version
+	vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(vctx, dst, "--version")
+	procutil.HideWindow(cmd)
+	out, _ := cmd.Output()
+	return strings.TrimSpace(string(out)), nil
+}
+
+func areWindowsToolsMissing() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	toolsDir := filepath.Join(filepath.Dir(exe), "tools")
+	for _, f := range []string{"yt-dlp.exe", "ffmpeg.exe"} {
+		if _, err := os.Stat(filepath.Join(toolsDir, f)); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func extractPortableZip(zipPath, exeDir, tmpExeOut string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("ZIP açılamadı: %w", err)
+	}
+	defer zr.Close()
+
+	toolsDir := filepath.Join(exeDir, "tools")
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+		return err
+	}
+
+	foundExe := false
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		norm := filepath.ToSlash(filepath.Clean(f.Name))
+		if strings.Contains(norm, "..") {
+			continue
+		}
+
+		// Extract arkvid.exe to tmpExeOut
+		if strings.HasSuffix(norm, "/arkvid.exe") || norm == "arkvid.exe" {
+			if err := extractZipFile(f, tmpExeOut); err != nil {
+				return err
+			}
+			foundExe = true
+			continue
+		}
+
+		// Extract anything inside .../tools/<name> directly into <exeDir>/tools/<name>
+		if idx := strings.Index(norm, "/tools/"); idx >= 0 {
+			rel := norm[idx+len("/tools/"):]
+			if rel == "" || strings.Contains(rel, "/") {
+				continue
+			}
+			dst := filepath.Join(toolsDir, rel)
+			tmp := dst + ".tmp"
+			if err := extractZipFile(f, tmp); err != nil {
+				_ = os.Remove(tmp)
+				return err
+			}
+			_ = replaceExecutable(dst, tmp)
+		}
+	}
+	if !foundExe {
+		return fmt.Errorf("ZIP paketi içinde arkvid.exe bulunamadı")
+	}
+	return nil
+}
+
+func extractZipFile(f *zip.File, dst string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, rc); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func (u *Updater) fetchExpectedSHA256(ctx context.Context, sumsURL, targetAsset string) (string, error) {
