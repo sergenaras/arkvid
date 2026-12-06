@@ -80,6 +80,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/videos/{id}/subtitles", s.handleUploadSubtitle)
 	s.mux.HandleFunc("GET /api/videos/{id}/subtitles/{lang}/export", s.handleExportSubtitle)
 	s.mux.HandleFunc("POST /api/videos/{id}/transcribe", s.handleStartTranscribe)
+	s.mux.HandleFunc("GET /api/videos/{id}/transcribe/checkpoints", s.handleGetTranscribeCheckpoints)
 	s.mux.HandleFunc("PUT /api/videos/{id}/progress", s.handleSaveWatchProgress)
 	s.mux.HandleFunc("POST /api/videos/{id}/progress", s.handleSaveWatchProgress)
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
@@ -542,6 +543,7 @@ func (s *Server) handleListTranscribeJobs(w http.ResponseWriter, r *http.Request
 type startTranscribeReq struct {
 	Lang    string `json:"lang"`
 	ModelID string `json:"model_id"`
+	Restart bool   `json:"restart"`
 }
 
 func (s *Server) handleStartTranscribe(w http.ResponseWriter, r *http.Request) {
@@ -559,7 +561,7 @@ func (s *Server) handleStartTranscribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "geçersiz JSON isteği")
 		return
 	}
-	job, err := s.transcriber.Enqueue(r.Context(), id, req.Lang, req.ModelID)
+	job, err := s.transcriber.Enqueue(r.Context(), id, req.Lang, req.ModelID, req.Restart)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "video bulunamadı")
 		return
@@ -569,6 +571,31 @@ func (s *Server) handleStartTranscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, job)
+}
+
+func (s *Server) handleGetTranscribeCheckpoints(w http.ResponseWriter, r *http.Request) {
+	if s.transcriber == nil {
+		writeJSON(w, http.StatusOK, []transcribe.Checkpoint{})
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "geçersiz video ID")
+		return
+	}
+	cps, err := s.transcriber.GetCheckpoints(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "video bulunamadı")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if cps == nil {
+		cps = []transcribe.Checkpoint{}
+	}
+	writeJSON(w, http.StatusOK, cps)
 }
 
 func (s *Server) handleCancelTranscribeJob(w http.ResponseWriter, r *http.Request) {

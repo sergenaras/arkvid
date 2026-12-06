@@ -29,6 +29,7 @@
     playbackRate: Number(localStorage.getItem('arkvid_speed') || '1') || 1,
     jobs: [],
     transcribeJobs: [],
+    currentCheckpoints: [],
     whisperModels: [],
     whisperAvailable: true,
     lastSavedPos: -1,
@@ -709,6 +710,7 @@
       await loadTranscript(v.id, defaultLang);
     }
     syncPlayerAIProgress();
+    loadCurrentVideoCheckpoints(v.id);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
@@ -973,6 +975,9 @@
     syncPlayerAIProgress();
 
     if (state.view === 'player' && state.currentVideo && state.currentVideo.video.id === job.video_id) {
+      if (chunkSaved || job.status === 'completed' || job.status === 'cancelled' || job.status === 'failed') {
+        loadCurrentVideoCheckpoints(job.video_id);
+      }
       if (chunkSaved || job.status === 'completed') {
         const updated = await api(`/api/videos/${job.video_id}`).catch(() => null);
         if (updated) {
@@ -985,6 +990,15 @@
         loadStats();
       }
     }
+  }
+
+  async function loadCurrentVideoCheckpoints(videoId) {
+    try {
+      state.currentCheckpoints = await api(`/api/videos/${videoId}/transcribe/checkpoints`);
+    } catch {
+      state.currentCheckpoints = [];
+    }
+    syncPlayerAIProgress();
   }
 
   function attachLiveSubtitleTrack(detail, lang) {
@@ -1022,29 +1036,43 @@
 
   function syncPlayerAIProgress() {
     const box = $('#ai-progress-box');
+    const resumeBox = $('#ai-resume-box');
     if (!box) return;
     if (state.view !== 'player' || !state.currentVideo) {
       box.hidden = true;
+      if (resumeBox) resumeBox.hidden = true;
       return;
     }
     const vid = state.currentVideo.video.id;
     const job = state.transcribeJobs.find(
       (j) => j.video_id === vid && ['queued', 'downloading_model', 'extracting', 'transcribing'].includes(j.status)
     );
-    if (!job) {
-      box.hidden = true;
+    if (job) {
+      box.hidden = false;
+      if (resumeBox) resumeBox.hidden = true;
+      const pct = Math.min(100, Math.max(0, Number(job.progress_pct || 0)));
+      $('#ai-progress-msg').textContent = `${job.message} (${pct.toFixed(0)}%)`;
+      $('#ai-progress-fill').style.width = `${pct.toFixed(1)}%`;
+      $('#btn-cancel-ai').dataset.jobId = String(job.id);
       return;
     }
-    box.hidden = false;
-    const pct = Math.min(100, Math.max(0, Number(job.progress_pct || 0)));
-    $('#ai-progress-msg').textContent = `${job.message} (${pct.toFixed(0)}%)`;
-    $('#ai-progress-fill').style.width = `${pct.toFixed(1)}%`;
-    $('#btn-cancel-ai').dataset.jobId = String(job.id);
+    box.hidden = true;
+
+    // Show 1-click Resume banner if an unfinished checkpoint exists on disk
+    if (resumeBox) {
+      const cp = (state.currentCheckpoints || [])[0];
+      if (cp && cp.completed_chunks > 0 && cp.completed_chunks < cp.total_chunks) {
+        resumeBox.hidden = false;
+        $('#ai-resume-msg').textContent = `Yarım kalan AI transkripti (${cp.lang.toUpperCase()}): Bölüm ${cp.completed_chunks}/${cp.total_chunks} (%${Math.round(cp.percent || 0)})`;
+      } else {
+        resumeBox.hidden = true;
+      }
+    }
   }
 
   async function openAISubDialog() {
     if (!state.currentVideo) return;
-    await loadTranscribeState();
+    await Promise.all([loadTranscribeState(), loadCurrentVideoCheckpoints(state.currentVideo.video.id)]);
     const sel = $('#ai-model');
     sel.replaceChildren();
     for (const m of state.whisperModels) {
@@ -1053,9 +1081,26 @@
       if (m.recommended) opt.selected = true;
       sel.append(opt);
     }
-    const vLang = (state.currentVideo.video.language || '').toLowerCase();
+    const cp = (state.currentCheckpoints || [])[0];
+    const vLang = (cp && cp.lang) || (state.currentVideo.video.language || '').toLowerCase();
     const langSel = $('#ai-lang');
     langSel.value = ['tr', 'en', 'de', 'fr', 'es'].includes(vLang) ? vLang : 'tr';
+    if (cp && cp.model_id && state.whisperModels.some((m) => m.id === cp.model_id)) {
+      sel.value = cp.model_id;
+    }
+
+    const cpNotice = $('#ai-checkpoint-notice');
+    const restartChk = $('#ai-restart-chk');
+    if (restartChk) restartChk.checked = false;
+    if (cpNotice) {
+      if (cp && cp.completed_chunks > 0 && cp.completed_chunks < cp.total_chunks) {
+        $('#ai-checkpoint-text').textContent = `Yarım kalan kayıt bulundu: Bölüm ${cp.completed_chunks}/${cp.total_chunks} (%${Math.round(cp.percent || 0)}, ${cp.lang.toUpperCase()}). Bölüm ${cp.completed_chunks + 1}'den devam edilecek.`;
+        cpNotice.hidden = false;
+      } else {
+        cpNotice.hidden = true;
+      }
+    }
+
     const fb = $('#ai-feedback');
     fb.textContent = state.whisperAvailable ? '' : 'Uyarı: whisper-cli bulunamadı.';
     $('#ai-start-btn').disabled = !state.whisperAvailable;
@@ -1500,6 +1545,23 @@
       await api(`/api/transcribe/jobs/${id}`, { method: 'DELETE' }).catch(() => {});
     });
 
+    $('#btn-resume-ai').addEventListener('click', async () => {
+      if (!state.currentVideo) return;
+      const cp = (state.currentCheckpoints || [])[0];
+      if (!cp) return;
+      try {
+        const job = await api(`/api/videos/${state.currentVideo.video.id}/transcribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lang: cp.lang, model_id: cp.model_id, restart: false }),
+        });
+        upsertTranscribeJob(job);
+        syncPlayerAIProgress();
+      } catch (err) {
+        console.error('resume ai error', err);
+      }
+    });
+
     $('#ai-sub-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!state.currentVideo) return;
@@ -1511,7 +1573,11 @@
         const job = await api(`/api/videos/${state.currentVideo.video.id}/transcribe`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lang: $('#ai-lang').value, model_id: $('#ai-model').value }),
+          body: JSON.stringify({
+            lang: $('#ai-lang').value,
+            model_id: $('#ai-model').value,
+            restart: !!($('#ai-restart-chk') && $('#ai-restart-chk').checked),
+          }),
         });
         upsertTranscribeJob(job);
         syncPlayerAIProgress();

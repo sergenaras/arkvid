@@ -267,6 +267,15 @@
                 </div>
               </div>
 
+              <div id="ai-resume-box" class="ai-resume-box" hidden>
+                <div class="ai-progress-top">
+                  <span id="ai-resume-msg">Yarım kalan AI transkripti bulundu</span>
+                  <div class="player-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-resume-ai">Devam Et</button>
+                  </div>
+                </div>
+              </div>
+
               <input
                 type="search"
                 id="transcript-filter"
@@ -532,8 +541,15 @@
           <select id="ai-model"></select>
         </label>
       </div>
+      <div id="ai-checkpoint-notice" class="ai-checkpoint-notice" hidden>
+        <span id="ai-checkpoint-text"></span>
+        <label class="update-tools-wrap" style="margin:0.35rem 0 0;">
+          <input type="checkbox" id="ai-restart-chk">
+          <span>Kaldığı yerden devam etme, sıfırdan baştan oluştur</span>
+        </label>
+      </div>
       <p class="muted" style="margin:0">
-        Arka planda <code>whisper.cpp</code> ile işlenir ve video oynatmayı kesmez. Uzun videolar 10 dakikalık parçalar halinde kaydedilir; her parça bittiğinde transkript canlı olarak görünür ve tam metin aramaya eklenir.
+        Arka planda <code>whisper.cpp</code> ile işlenir ve video oynatmayı kesmez. Uzun videolar 10 dakikalık parçalar halinde kaydedilir; işlem yarıda kalsa bile bir sonraki sefer kaldığı bölümden devam eder.
       </p>
       <div id="ai-feedback" class="feedback" role="status" aria-live="polite"></div>
       <div class="dialog-footer">

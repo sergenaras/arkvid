@@ -61,3 +61,43 @@ func TestListModelsDetectsLocalBin(t *testing.T) {
 		t.Fatalf("expected small & custom-tr installed, got %+v", models)
 	}
 }
+
+func TestCheckpointSaveAndResumeState(t *testing.T) {
+	dir := t.TempDir()
+
+	// Write partial VTT covering chunks 0 and 1 (0..1200s) plus a trailing cue beyond cutoff
+	cues := []subtitle.Cue{
+		{StartSec: 10, EndSec: 15, Text: "Birinci bölüm satırı"},
+		{StartSec: 650, EndSec: 655, Text: "İkinci bölüm satırı"},
+		{StartSec: 1250, EndSec: 1255, Text: "Kesilmiş üçüncü bölüm artığı"},
+	}
+	if err := os.WriteFile(filepath.Join(dir, "subs.tr.vtt"), []byte(FormatVTT(cues)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCheckpoint(dir, Checkpoint{
+		VideoID:         8,
+		Lang:            "tr",
+		ModelID:         "large-v3-turbo",
+		ChunkSeconds:    chunkSeconds,
+		CompletedChunks: 2,
+		TotalChunks:     10,
+		CueCount:        2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Resume should start at chunk 2 and keep only cues < 1200s
+	start, kept, lang := loadResumeState(dir, "tr", 10, false)
+	if start != 2 || lang != "tr" || len(kept) != 2 {
+		t.Fatalf("unexpected resume state: start=%d lang=%q kept=%+v", start, lang, kept)
+	}
+
+	// Restart=true should wipe checkpoint and start from chunk 0
+	start2, kept2, _ := loadResumeState(dir, "tr", 10, true)
+	if start2 != 0 || len(kept2) != 0 {
+		t.Fatalf("expected fresh start on restart=true, got start=%d kept=%d", start2, len(kept2))
+	}
+	if len(readCheckpointsInDir(dir)) != 0 {
+		t.Fatalf("expected checkpoint deleted after restart=true")
+	}
+}

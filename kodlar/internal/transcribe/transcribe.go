@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -45,6 +46,20 @@ type ModelInfo struct {
 	DownloadURL string `json:"download_url,omitempty"`
 }
 
+// Checkpoint records chunk-level progress on disk so interrupted AI transcriptions
+// can resume cleanly from the next unfinished chunk across restarts or cancellations.
+type Checkpoint struct {
+	VideoID         int64     `json:"video_id"`
+	Lang            string    `json:"lang"`
+	ModelID         string    `json:"model_id"`
+	ChunkSeconds    int       `json:"chunk_seconds"`
+	CompletedChunks int       `json:"completed_chunks"`
+	TotalChunks     int       `json:"total_chunks"`
+	CueCount        int       `json:"cue_count"`
+	Percent         float64   `json:"percent"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
 // Job tracks a live or completed offline AI transcription task.
 type Job struct {
 	ID            int64     `json:"id"`
@@ -53,6 +68,7 @@ type Job struct {
 	Lang          string    `json:"lang"`
 	ResolvedLang  string    `json:"resolved_lang,omitempty"`
 	ModelID       string    `json:"model_id"`
+	Restart       bool      `json:"restart,omitempty"`
 	Status        string    `json:"status"` // "queued", "downloading_model", "extracting", "transcribing", "completed", "failed", "cancelled"
 	ProgressPct   float64   `json:"progress_pct"`
 	CurrentChunk  int       `json:"current_chunk"`
@@ -369,7 +385,8 @@ func (m *Manager) ensureModelDownloaded(ctx context.Context, mi ModelInfo, onPro
 }
 
 // Enqueue schedules an offline AI transcription job for videoID.
-func (m *Manager) Enqueue(ctx context.Context, videoID int64, lang, modelID string) (Job, error) {
+// When restart is false (default), an unfinished checkpoint on disk is automatically resumed.
+func (m *Manager) Enqueue(ctx context.Context, videoID int64, lang, modelID string, restart bool) (Job, error) {
 	if ok, reason := m.EngineAvailable(); !ok {
 		return Job{}, fmt.Errorf("%s", reason)
 	}
@@ -409,6 +426,7 @@ func (m *Manager) Enqueue(ctx context.Context, videoID int64, lang, modelID stri
 		VideoTitle: detail.Video.Title,
 		Lang:       lang,
 		ModelID:    mi.ID,
+		Restart:    restart,
 		Status:     "queued",
 		Message:    "Transkripsiyon kuyruğuna alındı",
 		CreatedAt:  now,
@@ -422,6 +440,139 @@ func (m *Manager) Enqueue(ctx context.Context, videoID int64, lang, modelID stri
 	m.broadcast(Event{Type: "transcribe_update", Job: &cp, Message: cp.Message})
 	m.queue <- id
 	return cp, nil
+}
+
+// GetCheckpoints inspects the video's archive directory for any unfinished AI transcription checkpoints.
+func (m *Manager) GetCheckpoints(ctx context.Context, videoID int64) ([]Checkpoint, error) {
+	detail, err := m.store.GetVideoByID(ctx, videoID)
+	if err != nil {
+		return nil, err
+	}
+	absDir := filepath.Join(m.cfg.ArchiveDir, filepath.FromSlash(detail.Video.DirPath))
+	return readCheckpointsInDir(absDir), nil
+}
+
+// ClearCheckpoint deletes an unfinished checkpoint file for (videoID, lang).
+func (m *Manager) ClearCheckpoint(ctx context.Context, videoID int64, lang string) error {
+	detail, err := m.store.GetVideoByID(ctx, videoID)
+	if err != nil {
+		return err
+	}
+	absDir := filepath.Join(m.cfg.ArchiveDir, filepath.FromSlash(detail.Video.DirPath))
+	return os.Remove(checkpointPath(absDir, lang))
+}
+
+func checkpointPath(absDir, lang string) string {
+	safe := strings.ToLower(strings.TrimSpace(lang))
+	if safe == "" {
+		safe = "auto"
+	}
+	return filepath.Join(absDir, fmt.Sprintf(".arkvid-transcribe.%s.json", safe))
+}
+
+func saveCheckpoint(absDir string, cp Checkpoint) error {
+	if cp.TotalChunks > 0 {
+		cp.Percent = float64(cp.CompletedChunks) / float64(cp.TotalChunks) * 100.0
+	}
+	cp.UpdatedAt = time.Now().UTC()
+	data, err := json.MarshalIndent(cp, "", "  ")
+	if err != nil {
+		return err
+	}
+	dst := checkpointPath(absDir, cp.Lang)
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func readCheckpoint(absDir, lang string) (*Checkpoint, error) {
+	data, err := os.ReadFile(checkpointPath(absDir, lang))
+	if err != nil {
+		return nil, err
+	}
+	var cp Checkpoint
+	if err := json.Unmarshal(data, &cp); err != nil {
+		return nil, err
+	}
+	return &cp, nil
+}
+
+func readCheckpointsInDir(absDir string) []Checkpoint {
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		return nil
+	}
+	var out []Checkpoint
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), ".arkvid-transcribe.") || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(absDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var cp Checkpoint
+		if err := json.Unmarshal(data, &cp); err == nil && cp.CompletedChunks > 0 && cp.CompletedChunks < cp.TotalChunks {
+			out = append(out, cp)
+		}
+	}
+	return out
+}
+
+// loadResumeState loads any unfinished checkpoint and its previously saved VTT cues so
+// transcription can continue cleanly from the next chunk without duplicating earlier cues.
+func loadResumeState(absDir, lang string, totalChunks int, restart bool) (startChunk int, existingCues []subtitle.Cue, resolvedLang string) {
+	resolvedLang = lang
+	if restart {
+		_ = os.Remove(checkpointPath(absDir, lang))
+		return 0, nil, resolvedLang
+	}
+
+	var cp *Checkpoint
+	if lang != "" && lang != "auto" {
+		cp, _ = readCheckpoint(absDir, lang)
+	}
+	if cp == nil {
+		// If user picked "auto" or we want to match an existing checkpoint in the folder
+		for _, cand := range readCheckpointsInDir(absDir) {
+			if lang == "" || lang == "auto" || cand.Lang == lang {
+				c := cand
+				cp = &c
+				break
+			}
+		}
+	}
+	if cp == nil || cp.CompletedChunks <= 0 || cp.CompletedChunks >= totalChunks {
+		return 0, nil, resolvedLang
+	}
+
+	effChunkSec := cp.ChunkSeconds
+	if effChunkSec <= 0 {
+		effChunkSec = chunkSeconds
+	}
+	if effChunkSec != chunkSeconds {
+		return 0, nil, resolvedLang
+	}
+
+	if cp.Lang != "" && cp.Lang != "auto" {
+		resolvedLang = cp.Lang
+	}
+	vttPath := filepath.Join(absDir, fmt.Sprintf("subs.%s.vtt", resolvedLang))
+	cues, err := subtitle.ParseVTTFile(vttPath)
+	if err != nil {
+		return 0, nil, resolvedLang
+	}
+
+	cutoff := float64(cp.CompletedChunks * chunkSeconds)
+	kept := make([]subtitle.Cue, 0, len(cues))
+	for _, c := range cues {
+		if c.StartSec < cutoff {
+			kept = append(kept, c)
+		}
+	}
+	return cp.CompletedChunks, kept, resolvedLang
 }
 
 // ListJobs returns recent/active transcription jobs (newest first).
@@ -541,7 +692,8 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 		return
 	}
 
-	videoPath := filepath.Join(m.cfg.ArchiveDir, filepath.FromSlash(detail.Video.DirPath), detail.Video.VideoFile)
+	absDir := filepath.Join(m.cfg.ArchiveDir, filepath.FromSlash(detail.Video.DirPath))
+	videoPath := filepath.Join(absDir, detail.Video.VideoFile)
 	if _, err := os.Stat(videoPath); err != nil {
 		fail(fmt.Errorf("video dosyası bulunamadı: %w", err))
 		return
@@ -571,17 +723,24 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 		threads = 8
 	}
 
+	startChunk, allCues, resolvedLang := loadResumeState(absDir, job.Lang, totalChunks, job.Restart)
+
 	m.mu.Lock()
 	job.TotalChunks = totalChunks
+	job.CurrentChunk = startChunk
+	job.CueCount = len(allCues)
+	job.ResolvedLang = resolvedLang
 	job.Status = "transcribing"
-	job.ProgressPct = 1
+	if startChunk > 0 {
+		job.ProgressPct = float64(startChunk) / float64(totalChunks) * 100.0
+		job.Message = fmt.Sprintf("Kaldığı yerden devam ediliyor (Bölüm %d/%d)...", startChunk+1, totalChunks)
+	} else {
+		job.ProgressPct = 1
+	}
 	m.mu.Unlock()
 	emit("transcribe_update")
 
-	var allCues []subtitle.Cue
-	resolvedLang := job.Lang
-
-	for chunkIdx := 0; chunkIdx < totalChunks; chunkIdx++ {
+	for chunkIdx := startChunk; chunkIdx < totalChunks; chunkIdx++ {
 		if jobCtx.Err() != nil {
 			fail(jobCtx.Err())
 			return
@@ -687,6 +846,21 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 				emit("transcribe_chunk")
 			}
 		}
+
+		// Persist chunk checkpoint even if a silent chunk produced 0 cues.
+		cpLang := resolvedLang
+		if cpLang == "" || cpLang == "auto" {
+			cpLang = "tr"
+		}
+		_ = saveCheckpoint(absDir, Checkpoint{
+			VideoID:         job.VideoID,
+			Lang:            cpLang,
+			ModelID:         mi.ID,
+			ChunkSeconds:    chunkSeconds,
+			CompletedChunks: chunkIdx + 1,
+			TotalChunks:     totalChunks,
+			CueCount:        len(allCues),
+		})
 	}
 
 	if len(allCues) == 0 {
@@ -697,6 +871,11 @@ func (m *Manager) runJob(parentCtx context.Context, jobID int64) {
 	saveLang := resolvedLang
 	if saveLang == "" || saveLang == "auto" {
 		saveLang = "tr"
+	}
+	// All chunks completed — remove unfinished checkpoint file cleanly.
+	_ = os.Remove(checkpointPath(absDir, saveLang))
+	if job.Lang != "" && job.Lang != saveLang {
+		_ = os.Remove(checkpointPath(absDir, job.Lang))
 	}
 	m.mu.Lock()
 	job.Status = "completed"

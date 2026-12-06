@@ -1096,6 +1096,25 @@ mark {
 .ai-progress-box[hidden] { display: none; }
 .ai-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 
+.ai-resume-box {
+  background: var(--bg);
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.82rem;
+}
+.ai-resume-box[hidden] { display: none; }
+
+.ai-checkpoint-notice {
+  background: var(--bg);
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.84rem;
+}
+.ai-checkpoint-notice[hidden] { display: none; }
+
 .empty-transcript-actions {
   display: flex;
   flex-direction: column;
