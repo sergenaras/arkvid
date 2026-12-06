@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <title>arkvid — Çevrimdışı Video Arşivi</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- YOUTUBE-STYLE TOP BAR -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="btn-sidebar-toggle" aria-label="Menüyü aç veya kapat" aria-expanded="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+        </button>
+        <button type="button" class="brand" id="brand-btn" aria-label="Ana sayfaya dön">
+          <span class="brand-mark" aria-hidden="true">AV</span>
+          <span class="brand-text">
+            <strong>arkvid</strong>
+            <small>Offline Vault</small>
+          </span>
+        </button>
+      </div>
+
+      <!-- Centered Global Search -->
+      <form id="search-form" class="yt-search" role="search">
+        <div class="yt-search-pill">
+          <input
+            type="search"
+            id="search-input"
+            placeholder="Başlık, kanal veya altyazılarda ara… (/)"
+            autocomplete="off"
+            aria-label="Arşivde tam metin ara"
+          >
+          <select id="search-lang" class="yt-search-lang" aria-label="Altyazı dili filtresi" title="Arama dili">
+            <option value="">Tümü</option>
+            <option value="tr">TR</option>
+            <option value="en">EN</option>
+          </select>
+          <button type="submit" class="yt-search-btn" aria-label="Ara">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </button>
+        </div>
+        <button type="button" id="search-clear" class="btn btn-ghost btn-sm" hidden>Temizle</button>
+      </form>
+
+      <div class="topbar-right">
+        <button type="button" class="btn btn-primary btn-pill" id="btn-quick-download">
+          <span>+</span>
+          <span class="hide-sm">Video İndir</span>
+          <span class="badge-pill badge-on-accent" id="active-jobs-badge" hidden>0</span>
+        </button>
+        <div class="topbar-meta hide-md">
+          <span class="conn-dot" id="sse-indicator" title="Canlı olay akışı durumu"></span>
+          <span id="stat-pill" class="stat-pill">Yükleniyor…</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN SHELL: COLLAPSIBLE LEFT SIDEBAR + CONTENT -->
+  <div class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="Yan gezinme">
+      <nav class="sidebar-nav">
+        <button type="button" class="sidebar-link is-active" data-nav="home">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>Ana Sayfa</span>
+        </button>
+        <button type="button" class="sidebar-link" data-nav="resume">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>İzlemeye Devam Et</span>
+        </button>
+        <button type="button" class="sidebar-link" data-nav="queue">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>İndirme Kuyruğu</span>
+          <span class="badge-pill" id="sidebar-jobs-badge" hidden>0</span>
+        </button>
+        <button type="button" class="sidebar-link" data-nav="system">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>Bütünlük &amp; Sistem</span>
+          <span class="badge-pill" id="sidebar-update-badge" hidden>Yeni</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading">Arşivlenen Kanallar</div>
+        <div id="sidebar-channels" class="sidebar-channels"></div>
+      </div>
+
+      <div class="sidebar-footer" id="sidebar-summary"></div>
+    </aside>
+
+    <main class="main-content">
+      <!-- VIEW 1: LIBRARY & FULL-TEXT SEARCH -->
+      <section id="view-library" class="view is-active" aria-label="Arşiv ve Arama">
+        <div class="feed-toolbar">
+          <div class="chip-strip" id="filter-chips" aria-label="Hızlı filtreler"></div>
+          <label class="sort-control">
+            <span>Sırala:</span>
+            <select id="sort-select">
+              <option value="archived">Son Arşivlenen</option>
+              <option value="last_watched">Son İzlenenler</option>
+              <option value="upload_date">Yayın Tarihi</option>
+              <option value="title">Başlık (A–Z)</option>
+              <option value="duration">Süre (Uzundan Kısaya)</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="active-filter-banner" class="filter-banner" hidden>
+          <span id="active-filter-text"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-filter">Filtreyi Kaldır</button>
+        </div>
+
+        <div id="search-summary" class="section-meta" hidden></div>
+        <div id="search-results" class="search-results" hidden></div>
+        <div id="video-grid" class="video-grid"></div>
+
+        <div id="empty-library" class="empty-state" hidden>
+          <h2 id="empty-library-title">Arşivde henüz video yok</h2>
+          <p id="empty-library-desc">İndirme Kuyruğu sekmesinden bir YouTube video, oynatma listesi veya kanal bağlantısı ekleyerek ilk arşivinizi oluşturabilirsiniz.</p>
+          <button type="button" class="btn btn-primary btn-pill" id="goto-queue-btn">+ İlk Videoyu İndir</button>
+        </div>
+      </section>
+
+      <!-- VIEW 2: YOUTUBE-STYLE WATCH VIEW -->
+      <section id="view-player" class="view" aria-label="Video Oynatıcı">
+        <div id="player-layout" class="player-layout">
+          <div class="player-main">
+            <div class="video-stage">
+              <video id="video-el" controls preload="metadata" playsinline></video>
+            </div>
+
+            <!-- Compact Player Control Strip (Speed, Theater Mode, Resume, Shortcuts) -->
+            <div class="player-controls-bar">
+              <div class="player-controls-left">
+                <button type="button" class="btn btn-ghost btn-sm" id="back-to-library">← Arşive Dön</button>
+                <div id="resume-banner" class="resume-pill" hidden>
+                  <span id="resume-text"></span>
+                  <button type="button" class="btn-link" id="btn-restart-video">Baştan Başlat</button>
+                </div>
+              </div>
+              <div class="player-controls-right">
+                <label class="speed-control" title="Oynatma Hızı (< / >)">
+                  <span>Hız:</span>
+                  <select id="playback-speed" aria-label="Oynatma hızı">
+                    <option value="0.75">0.75x</option>
+                    <option value="1" selected>1x</option>
+                    <option value="1.25">1.25x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="1.75">1.75x</option>
+                    <option value="2">2x</option>
+                  </select>
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-theater" title="Sinema Modu (T)">Sinema Modu</button>
+                <span class="shortcut-hint hide-sm" title="K/Space: Oynat-Duraklat · J/L: ±10sn · ←/→: ±5sn · F: Tam Ekran · T: Sinema · M: Sessiz · </ >: Hız">K · J/L · F · T</span>
+              </div>
+            </div>
+
+            <!-- Title + Actions -->
+            <div class="watch-header">
+              <div class="watch-title-row">
+                <h1 id="player-title"></h1>
+                <div class="player-actions">
+                  <button type="button" class="btn btn-ghost btn-pill btn-sm" id="btn-edit-video">Düzenle</button>
+                  <button type="button" class="btn btn-ghost btn-pill btn-sm" id="btn-toggle-admin-info" aria-expanded="false" aria-controls="admin-info-drawer">
+                    Teknik Bilgi ▾
+                  </button>
+                </div>
+              </div>
+
+              <!-- Channel Strip -->
+              <div class="watch-channel-row">
+                <button type="button" class="channel-identity" id="btn-watch-channel" title="Bu kanaldaki tüm videoları göster">
+                  <span class="avatar" id="player-avatar">AV</span>
+                  <span class="channel-identity-text">
+                    <strong id="player-channel-name"></strong>
+                    <small id="player-meta"></small>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsible Admin / Technical Info Drawer (does not interrupt playback) -->
+            <div id="admin-info-drawer" class="admin-drawer panel" hidden>
+              <div class="panel-header">
+                <h2>Teknik Bilgi &amp; Veri Bütünlüğü</h2>
+                <div class="player-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-verify-one">SHA-256 Doğrula</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-open-info">Ham Metadata (info.json)</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-close-admin-info">Gizle ▴</button>
+                </div>
+              </div>
+              <div class="file-meta-grid" id="player-tech"></div>
+              <div class="drawer-integrity">
+                <div class="panel-header">
+                  <h3>Dosya Bütünlüğü (SHA-256)</h3>
+                  <span id="player-integrity-badge" class="status-badge"></span>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Dosya</th>
+                        <th>Boyut</th>
+                        <th>SHA-256 Özeti</th>
+                        <th>Durum</th>
+                      </tr>
+                    </thead>
+                    <tbody id="player-checksums"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div id="chapters-box" class="panel" hidden>
+              <h2>Bölümler (Chapters)</h2>
+              <div id="chapters-list" class="chapters-list"></div>
+            </div>
+
+            <div class="panel description-card">
+              <h2>Açıklama</h2>
+              <p id="player-description" class="description-text"></p>
+            </div>
+          </div>
+
+          <!-- Right Column: Tabbed Transkript + Sıradaki Videolar -->
+          <aside class="watch-sidebar panel" aria-label="Transkript ve Sıradaki Videolar">
+            <div class="side-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected="true" class="side-tab is-active" id="tab-transcript" data-side-tab="transcript">Transkript</button>
+              <button type="button" role="tab" aria-selected="false" class="side-tab" id="tab-upnext" data-side-tab="upnext">Sıradaki Videolar</button>
+            </div>
+
+            <!-- Panel A: Interactive Transcript -->
+            <div id="side-panel-transcript" class="side-panel">
+              <div class="transcript-toolbar">
+                <select id="transcript-lang" aria-label="Transkript dili"></select>
+                <div class="transcript-controls">
+                  <details id="export-sub-menu" class="export-menu" hidden>
+                    <summary class="btn btn-ghost btn-sm">Dışa Aktar ▾</summary>
+                    <div class="export-dropdown" role="menu">
+                      <a id="export-txt" class="export-item" role="menuitem" download>Düz Metin (.txt)</a>
+                      <a id="export-md" class="export-item" role="menuitem" download>Markdown (.md)</a>
+                      <a id="export-srt" class="export-item" role="menuitem" download>Altyazı (.srt)</a>
+                      <a id="export-vtt" class="export-item" role="menuitem" download>WebVTT (.vtt)</a>
+                    </div>
+                  </details>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-ai-sub" title="Offline AI (whisper.cpp) ile otomatik transkript oluştur">AI Oluştur</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-add-sub" title="Çevrimdışı .vtt veya .srt altyazı ekle">+ Dosya</button>
+                </div>
+              </div>
+
+              <div id="ai-progress-box" class="ai-progress-box" hidden>
+                <div class="ai-progress-top">
+                  <span id="ai-progress-msg">Hazırlanıyor…</span>
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-cancel-ai">İptal</button>
+                </div>
+                <div class="progress-track">
+                  <div id="ai-progress-fill" class="progress-fill"></div>
+                </div>
+              </div>
+
+              <input
+                type="search"
+                id="transcript-filter"
+                class="transcript-filter"
+                placeholder="Bu videonun altyazısında ara…"
+                autocomplete="off"
+              >
+              <div id="transcript-list" class="transcript-list"></div>
+            </div>
+
+            <!-- Panel B: Up Next Videos -->
+            <div id="side-panel-upnext" class="side-panel" hidden>
+              <div id="upnext-list" class="upnext-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DOWNLOAD QUEUE -->
+      <section id="view-queue" class="view" aria-label="İndirme Kuyruğu">
+        <div class="panel">
+          <h2>Yeni İndirme Ekle</h2>
+          <p class="muted">Tekil YouTube videosu, oynatma listesi veya tüm kanal adresini yapıştırın. Daha önce arşivlenmiş videolar otomatik olarak atlanır.</p>
+          <form id="enqueue-form" class="enqueue-form">
+            <div class="enqueue-row">
+              <input
+                type="url"
+                id="enqueue-url"
+                required
+                placeholder="https://www.youtube.com/watch?v=... veya playlist / kanal URL'si"
+                aria-label="Video, oynatma listesi veya kanal URL'si"
+              >
+              <button type="submit" class="btn btn-primary btn-pill" id="enqueue-submit">Kuyruğa Ekle</button>
+            </div>
+
+            <details class="advanced-opts">
+              <summary>Gelişmiş İndirme Ayarları</summary>
+              <div class="opts-grid">
+                <label>
+                  <span>Maksimum Çözünürlük</span>
+                  <select id="opt-height">
+                    <option value="1080" selected>1080p (Önerilen — Dengeli)</option>
+                    <option value="720">720p (Daha Az Disk)</option>
+                    <option value="480">480p (Maksimum Sıkıştırma)</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Tarayıcı Çerezleri (Bot/Yaş Kısıtı İçin)</span>
+                  <select id="opt-cookies">
+                    <option value="">Kullanma</option>
+                    <option value="chrome">Chrome</option>
+                    <option value="firefox">Firefox</option>
+                    <option value="safari">Safari</option>
+                    <option value="brave">Brave</option>
+                  </select>
+                </label>
+                <label>
+                  <span>İstekler Arası Bekleme (sn)</span>
+                  <input type="number" id="opt-sleep" min="0" max="60" value="2">
+                </label>
+                <label class="checkbox-field">
+                  <input type="checkbox" id="opt-transcode" checked>
+                  <span>H.264 yoksa evrensel MP4'e dönüştür (ffmpeg)</span>
+                </label>
+              </div>
+            </details>
+            <div id="enqueue-feedback" class="feedback" role="status" aria-live="polite"></div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>İndirme İşleri</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="refresh-jobs-btn">Yenile</button>
+          </div>
+          <div id="jobs-list" class="jobs-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: INTEGRITY & SYSTEM HEALTH -->
+      <section id="view-system" class="view" aria-label="Bütünlük ve Sistem Durumu">
+        <div class="stats-grid" id="system-stats"></div>
+
+        <div class="system-two-col">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Veri Bütünlüğü &amp; Kurtarma</h2>
+            </div>
+            <p class="muted">
+              Her video klasöründeki standart <code>SHA256SUMS</code> özetleri ile bit-rot ve dosya bozulmalarını doğrulayın.
+              Veritabanı zarar görürse diskteki klasörlerden tüm indeksi sıfırdan kurabilirsiniz.
+            </p>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-pill" id="btn-verify-all">Tüm Arşivi Doğrula (SHA-256)</button>
+              <button type="button" class="btn btn-ghost btn-pill" id="btn-reindex">Diskten Yeniden İndeksle</button>
+            </div>
+            <div id="verify-output" class="verify-output"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Ortam Bağımlılıkları (Doctor)</h2>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-doctor">Denetle</button>
+            </div>
+            <div id="doctor-list" class="doctor-list"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Çevrimdışı AI Transkript Modelleri (whisper.cpp)</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-models">Yenile</button>
+          </div>
+          <p class="muted">
+            Modeller bir kez <code>./models/</code> klasörüne indirildikten sonra internet olmadan süresiz kullanılabilir.
+          </p>
+          <div id="models-list" class="doctor-list"></div>
+        </div>
+
+        <div class="panel" id="update-panel">
+          <div class="panel-header">
+            <h2>Yazılım Güncelleme (GitHub Releases)</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-check-update">Güncelleme Kontrol Et</button>
+          </div>
+          <p class="muted">
+            Yeni sürümler <code>sergenaras/arkvid</code> deposundan <strong>SHA-256 doğrulamalı</strong> olarak indirilir ve uygulama otomatik yeniden başlar.
+          </p>
+          <div id="update-status" class="update-status muted">Kontrol etmek için yukarıdaki düğmeye tıklayın.</div>
+          <pre id="update-notes" class="update-notes" hidden></pre>
+          <div class="action-row" id="update-actions" hidden>
+            <button type="button" class="btn btn-primary btn-pill" id="btn-apply-update">Şimdi Güncelle &amp; Yeniden Başlat</button>
+            <a id="update-release-link" class="btn btn-ghost btn-pill" target="_blank" rel="noopener noreferrer">Sürüm Notlarını Aç</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- UNIVERSAL FOOTER -->
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <span id="app-version">arkvid</span>
+      <span class="footer-sep">·</span>
+      <span>Çevrimdışı Video Arşivi</span>
+      <button type="button" id="footer-update-pill" class="footer-update-pill" hidden></button>
+    </div>
+  </footer>
+
+  <!-- NATIVE MODAL DIALOGS -->
+  <dialog id="info-dialog" closedby="any" aria-labelledby="info-dialog-title">
+    <div class="dialog-header">
+      <h1 id="info-dialog-title">Ham Metadata (info.json)</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-ghost" autofocus>Kapat</button>
+      </form>
+    </div>
+    <pre id="info-dialog-body" class="json-viewer"></pre>
+  </dialog>
+
+  <dialog id="edit-dialog" closedby="any" aria-labelledby="edit-dialog-title">
+    <div class="dialog-header">
+      <h1 id="edit-dialog-title">Video Bilgilerini Düzenle</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-ghost">İptal</button>
+      </form>
+    </div>
+    <form id="edit-video-form" class="dialog-form">
+      <label class="form-field">
+        <span>Video Başlığı</span>
+        <input type="text" id="edit-title" required autofocus>
+      </label>
+      <div class="form-row-two">
+        <label class="form-field">
+          <span>Kanal / Yazar</span>
+          <input type="text" id="edit-uploader">
+        </label>
+        <label class="form-field">
+          <span>Yayın Tarihi (YYYYAAGG)</span>
+          <input type="text" id="edit-date" placeholder="20260517" maxlength="8">
+        </label>
+        <label class="form-field">
+          <span>Dil Kodu</span>
+          <input type="text" id="edit-lang" placeholder="tr" maxlength="10">
+        </label>
+      </div>
+      <label class="form-field">
+        <span>Açıklama</span>
+        <textarea id="edit-description" rows="7"></textarea>
+      </label>
+      <div id="edit-feedback" class="feedback" role="status" aria-live="polite"></div>
+      <div class="dialog-footer">
+        <span class="muted">Değişiklikler video oynatmayı kesmez; SQLite ve info.json güncellenir.</span>
+        <button type="submit" class="btn btn-primary btn-pill" id="edit-save-btn">Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="sub-dialog" closedby="any" aria-labelledby="sub-dialog-title">
+    <div class="dialog-header">
+      <h1 id="sub-dialog-title">Çevrimdışı Altyazı / Transkript Ekle</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-ghost">İptal</button>
+      </form>
+    </div>
+    <form id="upload-sub-form" class="dialog-form">
+      <div class="form-row-two">
+        <label class="form-field">
+          <span>Dil Kodu</span>
+          <select id="sub-lang">
+            <option value="tr">Türkçe (tr)</option>
+            <option value="en">İngilizce (en)</option>
+            <option value="de">Almanca (de)</option>
+            <option value="fr">Fransızca (fr)</option>
+            <option value="es">İspanyolca (es)</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span>Dosyadan Seç (.vtt veya .srt)</span>
+          <input type="file" id="sub-file-input" accept=".vtt,.srt,text/vtt,text/plain">
+        </label>
+      </div>
+      <label class="form-field">
+        <span>Veya Altyazı İçeriğini Yapıştır (.vtt / .srt)</span>
+        <textarea id="sub-content" rows="8" required placeholder="WEBVTT&#10;&#10;00:00:01.000 --> 00:00:05.000&#10;Örnek transkript satırı..."></textarea>
+      </label>
+      <div id="sub-feedback" class="feedback" role="status" aria-live="polite"></div>
+      <div class="dialog-footer">
+        <span class="muted">SRT otomatik VTT'ye çevrilir ve tam metin aramaya indekslenir.</span>
+        <button type="submit" class="btn btn-primary btn-pill" id="sub-save-btn">Kaydet &amp; İndeksle</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ai-sub-dialog" closedby="any" aria-labelledby="ai-sub-dialog-title">
+    <div class="dialog-header">
+      <h1 id="ai-sub-dialog-title">Otomatik Transkript Oluştur (Offline AI)</h1>
+      <form method="dialog">
+        <button type="submit" class="btn btn-ghost">İptal</button>
+      </form>
+    </div>
+    <form id="ai-sub-form" class="dialog-form">
+      <div class="form-row-two">
+        <label class="form-field">
+          <span>Konuşma Dili</span>
+          <select id="ai-lang">
+            <option value="tr">Türkçe (tr)</option>
+            <option value="en">İngilizce (en)</option>
+            <option value="auto">Otomatik Algıla (auto)</option>
+            <option value="de">Almanca (de)</option>
+            <option value="fr">Fransızca (fr)</option>
+            <option value="es">İspanyolca (es)</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span>Yerel Whisper Modeli</span>
+          <select id="ai-model"></select>
+        </label>
+      </div>
+      <p class="muted" style="margin:0">
+        Arka planda <code>whisper.cpp</code> ile işlenir ve video oynatmayı kesmez. Uzun videolar 10 dakikalık parçalar halinde kaydedilir; her parça bittiğinde transkript canlı olarak görünür ve tam metin aramaya eklenir.
+      </p>
+      <div id="ai-feedback" class="feedback" role="status" aria-live="polite"></div>
+      <div class="dialog-footer">
+        <span class="muted">Model indirildikten sonra %100 internetsiz çalışır.</span>
+        <button type="submit" class="btn btn-primary btn-pill" id="ai-start-btn">Transkript Oluştur</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+services:
+  arkvid:
+    build:
+      context: ../kodlar
+      dockerfile: ../devops/Dockerfile
+    image: arkvid:local
+    container_name: arkvid
+    restart: unless-stopped
+    ports:
+      - "${ARKVID_PORT:-8080}:8080"
+    volumes:
+      - "${ARKVID_ARCHIVE_DIR:-../archive}:/archive"
+      - "${ARKVID_CONFIG_DIR:-../config}:/config:ro"
+      - "${ARKVID_MODELS_DIR:-../models}:/models"
+    environment:
+      ARKVID_DIR: /archive
+      ARKVID_ADDR: 0.0.0.0:8080
+      ARKVID_COOKIES_FILE: /config/cookies.txt
+      ARKVID_MODELS_DIR: /models
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/stats >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

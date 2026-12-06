@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/archive/
+/config/
+/models/
+/release/
+.arkvid.pid
+.arkvid.log
+cookies.txt
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

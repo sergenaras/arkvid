@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="$ROOT_DIR/devops/docker-compose.yml"
+BUILD_NATIVE="$ROOT_DIR/devops/build-native-mac.sh"
+BIN="$ROOT_DIR/bin/arkvid"
+PID_FILE="$ROOT_DIR/.arkvid.pid"
+LOG_FILE="$ROOT_DIR/.arkvid.log"
+
+cd "$ROOT_DIR"
+
+PORT="${ARKVID_PORT:-8080}"
+ADDR="${ARKVID_ADDR:-127.0.0.1:${PORT}}"
+ARCHIVE_DIR="${ARKVID_ARCHIVE_DIR:-$ROOT_DIR/archive}"
+CONFIG_DIR="${ARKVID_CONFIG_DIR:-$ROOT_DIR/config}"
+MODELS_DIR="${ARKVID_MODELS_DIR:-$ROOT_DIR/models}"
+COOKIES_FILE="${ARKVID_COOKIES_FILE:-$CONFIG_DIR/cookies.txt}"
+
+export ARKVID_PORT="$PORT"
+export ARKVID_ADDR="$ADDR"
+export ARKVID_DIR="$ARCHIVE_DIR"
+export ARKVID_ARCHIVE_DIR="$ARCHIVE_DIR"
+export ARKVID_CONFIG_DIR="$CONFIG_DIR"
+export ARKVID_MODELS_DIR="$MODELS_DIR"
+export ARKVID_COOKIES_FILE="$COOKIES_FILE"
+
+ensure_dirs() {
+  mkdir -p "$ARCHIVE_DIR" "$CONFIG_DIR" "$MODELS_DIR"
+}
+
+ensure_native_bundle() {
+  if [[ ! -x "$BIN" || ! -x "$ROOT_DIR/bin/tools/whisper-cli" || ! -x "$ROOT_DIR/bin/tools/ffmpeg" || ! -x "$ROOT_DIR/bin/tools/yt-dlp" ]]; then
+    bash "$BUILD_NATIVE"
+  fi
+}
+
+is_native_running() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$PID_FILE"
+  fi
+  return 1
+}
+
+wait_healthy() {
+  local attempts=25
+  for ((i = 1; i <= attempts; i++)); do
+    if curl -fsS "http://127.0.0.1:${PORT}/api/stats" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.3
+  done
+  return 1
+}
+
+stop_docker_if_running() {
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    if docker compose -f "$COMPOSE_FILE" ps --status running --services 2>/dev/null | grep -qx "arkvid"; then
+      docker compose -f "$COMPOSE_FILE" down >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+usage() {
+  cat <<EOF
+arkvid — Native macOS (Apple Metal GPU) Yönetim Betiği
+
+Kullanım:
+  ./run [komut] [argümanlar]
+
+Temel Komutlar (Native macOS — Sıfır Docker, Apple Metal GPU):
+  start | up       Native paketi hazırlar (gerekirse) ve arka planda başlatır
+  stop  | down     Çalışan arkvid sunucusunu durdurur
+  restart          Sunucuyu yeniden başlatır
+  status           Çalışma durumu, kaynak kullanımı ve ortam denetimi (doctor)
+  logs             Sunucu loglarını canlı izler (Ctrl+C ile çıkılır)
+  build            Yalnızca arkvid Go ikili dosyasını yeniden derler
+  rebuild          Tüm gömülü araçları (whisper-cli, yt-dlp, deno, ffmpeg) tazeler
+  build-windows    Windows x64 için taşınabilir arkvid.exe + araçlar paketini üretir
+
+Arşiv Komutları:
+  doctor           Gömülü araçları (yt-dlp, ffmpeg, deno, whisper-cli Metal) denetler
+  update           GitHub Releases üzerinden arkvid'i SHA-256 doğrulamalı günceller
+  add <url>        Tekil video, oynatma listesi veya kanal indirir
+  search <sorgu>   Başlık, açıklama ve altyazılar içinde çevrimdışı arar
+  verify           Tüm arşivin SHA-256 bütünlüğünü doğrular
+  reindex          Diskteki klasörlerden veritabanını sıfırdan kurar
+
+Docker Yedek Modu:
+  docker start|stop|status|logs|rebuild
+
+Ortam Değişkenleri:
+  ARKVID_PORT=8080             Web arayüzü portu
+  ARKVID_ARCHIVE_DIR=./archive Arşiv klasörü yolu (harici disk için değiştirilebilir)
+  ARKVID_MODELS_DIR=./models   Offline Whisper modelleri klasörü
+EOF
+}
+
+cmd="${1:-start}"
+shift || true
+
+case "$cmd" in
+  start|up)
+    ensure_dirs
+    ensure_native_bundle
+    if is_native_running; then
+      echo "✓ arkvid zaten çalışıyor (PID $(cat "$PID_FILE")): http://127.0.0.1:${PORT}"
+      exit 0
+    fi
+    stop_docker_if_running
+    nohup "$BIN" serve --dir "$ARCHIVE_DIR" --addr "$ADDR" >>"$LOG_FILE" 2>&1 &
+    echo $! >"$PID_FILE"
+    if wait_healthy; then
+      echo ""
+      echo "✓ arkvid native modda çalışıyor (Apple Silicon / Metal GPU)"
+      echo "  PID         : $(cat "$PID_FILE")"
+      echo "  Web Arayüzü : http://127.0.0.1:${PORT}"
+      echo "  Arşiv Yolu  : ${ARCHIVE_DIR}"
+      echo "  Modeller    : ${MODELS_DIR}"
+      echo "  Durdurmak   : ./run stop"
+    else
+      echo "Uyarı: arkvid başlatıldı ama henüz yanıt vermedi. Loglar: ./run logs"
+      exit 1
+    fi
+    ;;
+
+  stop|down)
+    if is_native_running; then
+      pid="$(cat "$PID_FILE")"
+      kill "$pid" 2>/dev/null || true
+      for ((i = 0; i < 25; i++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+          break
+        fi
+        sleep 0.2
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+      rm -f "$PID_FILE"
+      echo "✓ arkvid durduruldu (PID $pid)."
+    else
+      echo "arkvid native sunucusu zaten durmuş."
+    fi
+    stop_docker_if_running
+    ;;
+
+  restart)
+    "$0" stop
+    "$0" start
+    ;;
+
+  build)
+    (cd "$ROOT_DIR/kodlar" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$BIN" ./cmd/arkvid)
+    echo "✓ bin/arkvid yeniden derlendi."
+    if is_native_running; then
+      "$0" restart
+    fi
+    ;;
+
+  rebuild)
+    bash "$BUILD_NATIVE" --force
+    if is_native_running; then
+      "$0" restart
+    fi
+    ;;
+
+  build-windows)
+    bash "$ROOT_DIR/devops/build-windows.sh" "$@"
+    ;;
+
+  logs)
+    touch "$LOG_FILE"
+    tail -n 100 -f "$LOG_FILE"
+    ;;
+
+  status)
+    if is_native_running; then
+      pid="$(cat "$PID_FILE")"
+      echo "Durum : ÇALIŞIYOR (Native macOS, PID $pid)"
+      ps -o pid,%cpu,%mem,rss,etime,comm -p "$pid"
+    else
+      echo "Durum : DURDURULDU"
+    fi
+    echo ""
+    if [[ -x "$BIN" ]]; then
+      "$BIN" doctor
+    else
+      echo "Native paket henüz derlenmemiş. Çalıştırmak için: ./run start"
+    fi
+    ;;
+
+  doctor|update)
+    ensure_dirs
+    ensure_native_bundle
+    exec "$BIN" "$cmd" "$@"
+    ;;
+
+  add|search|verify|reindex)
+    ensure_dirs
+    ensure_native_bundle
+    exec "$BIN" "$cmd" --dir "$ARCHIVE_DIR" "$@"
+    ;;
+
+  docker)
+    sub="${1:-start}"
+    shift || true
+    ensure_dirs
+    case "$sub" in
+      start|up) docker compose -f "$COMPOSE_FILE" up -d --build ;;
+      stop|down) docker compose -f "$COMPOSE_FILE" down ;;
+      status) docker compose -f "$COMPOSE_FILE" ps ;;
+      logs) docker compose -f "$COMPOSE_FILE" logs -f --tail=100 ;;
+      rebuild) docker compose -f "$COMPOSE_FILE" build --no-cache && docker compose -f "$COMPOSE_FILE" up -d ;;
+      *) echo "Kullanım: ./run docker <start|stop|status|logs|rebuild>" >&2; exit 1 ;;
+    esac
+    ;;
+
+  help|-h|--help)
+    usage
+    ;;
+
+  *)
+    echo "Bilinmeyen komut: $cmd" >&2
+    echo "" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

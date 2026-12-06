@@ -1,0 +1,9 @@
+bin/
+dist/
+archive/
+.git/
+*.db
+*.db-wal
+*.db-shm
+cookies.txt
+.DS_Store

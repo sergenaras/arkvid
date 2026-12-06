@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: kodlar/go.mod
+          cache-dependency-path: kodlar/go.sum
+
+      - name: Run tests
+        working-directory: kodlar
+        run: go test -v -count=1 ./...
+
+      - name: Cross-compile release binaries
+        working-directory: kodlar
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          LDFLAGS="-s -w -X arkvid/internal/config.Version=${VERSION}"
+          mkdir -p ../release
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="$LDFLAGS" -o ../release/arkvid-darwin-arm64 ./cmd/arkvid
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="$LDFLAGS" -o ../release/arkvid-darwin-amd64 ./cmd/arkvid
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="$LDFLAGS" -o ../release/arkvid-linux-amd64 ./cmd/arkvid
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="$LDFLAGS" -o ../release/arkvid-linux-arm64 ./cmd/arkvid
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="$LDFLAGS" -o ../release/arkvid-windows-amd64.exe ./cmd/arkvid
+          (cd ../release && sha256sum arkvid-* > SHA256SUMS)
+          ls -lh ../release
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" release/* \
+            --title "arkvid ${TAG}" \
+            --generate-notes
