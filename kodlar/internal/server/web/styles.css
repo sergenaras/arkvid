@@ -426,6 +426,13 @@ code, pre { font-family: var(--font-mono); font-size: 0.88em; }
 
 .btn-ghost { background: transparent; }
 .btn-danger { color: var(--err); border-color: var(--border); }
+.btn-danger:hover { border-color: var(--err); }
+.btn-danger-solid {
+  background: var(--err);
+  border-color: var(--err);
+  color: #ffffff;
+}
+.btn-danger-solid:hover { filter: brightness(1.08); background: var(--err); }
 
 .btn-link {
   background: none;

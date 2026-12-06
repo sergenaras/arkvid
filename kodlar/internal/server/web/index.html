@@ -173,6 +173,7 @@
                   <button type="button" class="btn btn-ghost btn-pill btn-sm" id="btn-toggle-admin-info" aria-expanded="false" aria-controls="admin-info-drawer">
                     Teknik Bilgi ▾
                   </button>
+                  <button type="button" class="btn btn-danger btn-pill btn-sm" id="btn-delete-video">Sil</button>
                 </div>
               </div>
 
@@ -557,6 +558,25 @@
         <button type="submit" class="btn btn-primary btn-pill" id="ai-start-btn">Transkript Oluştur</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="delete-dialog" closedby="any" aria-labelledby="delete-dialog-title">
+    <div class="dialog-header">
+      <h1 id="delete-dialog-title">Videoyu Kalıcı Olarak Sil?</h1>
+    </div>
+    <div class="dialog-form">
+      <p id="delete-dialog-msg" style="margin:0"></p>
+      <p class="muted" style="margin:0">
+        Video dosyası, altyazılar, kapak görseli ve veritabanı kaydı diskten tamamen kaldırılacak. Bu işlem geri alınamaz.
+      </p>
+      <div id="delete-feedback" class="feedback job-err" role="status" aria-live="polite"></div>
+      <div class="dialog-footer">
+        <form method="dialog">
+          <button type="submit" class="btn btn-ghost btn-pill" autofocus>İptal</button>
+        </form>
+        <button type="button" class="btn btn-danger-solid btn-pill" id="btn-confirm-delete">Evet, Kalıcı Olarak Sil</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="/app.js"></script>

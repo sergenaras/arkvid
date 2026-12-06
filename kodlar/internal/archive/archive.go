@@ -260,6 +260,64 @@ func (m *Manager) verifyDetail(ctx context.Context, detail *db.VideoDetail) (Vid
 	}, nil
 }
 
+// DeleteVideo permanently removes a video's folder on disk, cleans its entry from
+// yt-dlp-archive.txt, prunes empty parent folders, and deletes all DB & FTS5 rows.
+func (m *Manager) DeleteVideo(ctx context.Context, videoID int64) error {
+	detail, err := m.store.GetVideoByID(ctx, videoID)
+	if err != nil {
+		return err
+	}
+
+	absRoot, err := filepath.Abs(m.cfg.ArchiveDir)
+	if err != nil {
+		return err
+	}
+	absDir, err := filepath.Abs(filepath.Join(absRoot, filepath.FromSlash(detail.Video.DirPath)))
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(absDir, absRoot+string(filepath.Separator)) {
+		return fmt.Errorf("geçersiz arşiv klasörü yolu")
+	}
+
+	if err := os.RemoveAll(absDir); err != nil {
+		return fmt.Errorf("video dosyaları diskten silinemedi: %w", err)
+	}
+
+	// Prune empty year and channel directories cleanly without ever touching archive root.
+	parent := filepath.Dir(absDir)
+	for i := 0; i < 2; i++ {
+		if parent == absRoot || !strings.HasPrefix(parent, absRoot+string(filepath.Separator)) {
+			break
+		}
+		if err := os.Remove(parent); err != nil {
+			break // non-empty directory
+		}
+		parent = filepath.Dir(parent)
+	}
+
+	_ = removeFromArchiveLog(m.cfg.YTDLPArchivePath(), detail.Video.Source, detail.Video.SourceID)
+
+	return m.store.DeleteVideo(ctx, videoID)
+}
+
+func removeFromArchiveLog(path, sourceName, sourceID string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	target := strings.TrimSpace(sourceName + " " + sourceID)
+	lines := strings.Split(string(data), "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(line) == target {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return os.WriteFile(path, []byte(strings.Join(kept, "\n")), 0o644)
+}
+
 // MetadataPatch defines editable fields for an archived video.
 type MetadataPatch struct {
 	Title        string `json:"title"`

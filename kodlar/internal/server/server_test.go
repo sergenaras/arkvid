@@ -192,4 +192,18 @@ func TestAPISearchAndRangeStreaming(t *testing.T) {
 	if vSum.OKVideos != 1 || vSum.CorruptedVideos != 0 {
 		t.Fatalf("expected 1 OK video after edits, got %+v", vSum)
 	}
+
+	// Test video deletion cleans disk, DB, and FTS5
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/videos/1", nil)
+	delRec := httptest.NewRecorder()
+	srv.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("delete status %d: %s", delRec.Code, delRec.Body.String())
+	}
+	afterReq := httptest.NewRequest(http.MethodGet, "/api/videos/1", nil)
+	afterRec := httptest.NewRecorder()
+	srv.ServeHTTP(afterRec, afterReq)
+	if afterRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after delete, got %d", afterRec.Code)
+	}
 }

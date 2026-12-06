@@ -75,6 +75,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/videos", s.handleListVideos)
 	s.mux.HandleFunc("GET /api/videos/{id}", s.handleGetVideo)
 	s.mux.HandleFunc("PATCH /api/videos/{id}", s.handleUpdateVideo)
+	s.mux.HandleFunc("DELETE /api/videos/{id}", s.handleDeleteVideo)
 	s.mux.HandleFunc("GET /api/videos/{id}/cues", s.handleGetVideoCues)
 	s.mux.HandleFunc("GET /api/videos/{id}/info", s.handleGetVideoInfo)
 	s.mux.HandleFunc("POST /api/videos/{id}/subtitles", s.handleUploadSubtitle)
@@ -310,6 +311,34 @@ func (s *Server) handleUpdateVideo(w http.ResponseWriter, r *http.Request) {
 		detail.Checksums = []db.FileChecksum{}
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleDeleteVideo(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "geçersiz video ID")
+		return
+	}
+	// Cancel any active AI transcription job for this video before deleting its folder.
+	if s.transcriber != nil {
+		for _, j := range s.transcriber.ListJobs() {
+			if j.VideoID == id && (j.Status == "queued" || j.Status == "downloading_model" || j.Status == "extracting" || j.Status == "transcribing") {
+				_ = s.transcriber.Cancel(j.ID)
+			}
+		}
+	}
+	if err := s.archiver.DeleteVideo(r.Context(), id); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "video bulunamadı")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "deleted",
+		"id":     id,
+	})
 }
 
 type uploadSubtitleReq struct {

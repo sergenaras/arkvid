@@ -1305,6 +1305,17 @@
     }
   }
 
+  function openDeleteDialog() {
+    if (!state.currentVideo) return;
+    const v = state.currentVideo.video;
+    $('#delete-dialog-msg').textContent = `"${v.title}" (${formatBytes(v.filesize_bytes)}) silinecek.`;
+    $('#delete-feedback').textContent = '';
+    const confirmBtn = $('#btn-confirm-delete');
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Evet, Kalıcı Olarak Sil';
+    $('#delete-dialog').showModal();
+  }
+
   function openEditDialog() {
     if (!state.currentVideo) return;
     const v = state.currentVideo.video;
@@ -1535,7 +1546,37 @@
     $('#btn-toggle-admin-info').addEventListener('click', () => setAdminDrawerOpen($('#admin-info-drawer').hidden));
     $('#btn-close-admin-info').addEventListener('click', () => setAdminDrawerOpen(false));
     $('#btn-edit-video').addEventListener('click', openEditDialog);
+    $('#btn-delete-video').addEventListener('click', openDeleteDialog);
     $('#btn-add-sub').addEventListener('click', openSubUploadDialog);
+
+    $('#btn-confirm-delete').addEventListener('click', async () => {
+      if (!state.currentVideo) return;
+      const vid = state.currentVideo.video.id;
+      const btn = $('#btn-confirm-delete');
+      const fb = $('#delete-feedback');
+      btn.disabled = true;
+      btn.textContent = 'Siliniyor…';
+      fb.textContent = '';
+
+      // Release the <video> stream first so Windows does not hold an open file lock on video.mp4
+      const vEl = $('#video-el');
+      vEl.pause();
+      vEl.removeAttribute('src');
+      vEl.replaceChildren();
+      vEl.load();
+
+      try {
+        await api(`/api/videos/${vid}`, { method: 'DELETE' });
+        state.currentVideo = null;
+        $('#delete-dialog').close();
+        await Promise.all([loadStats(), loadChannels()]);
+        switchView('library');
+      } catch (err) {
+        fb.textContent = `Silme hatası: ${err.message}`;
+        btn.disabled = false;
+        btn.textContent = 'Evet, Kalıcı Olarak Sil';
+      }
+    });
     $('#btn-ai-sub').addEventListener('click', openAISubDialog);
     $('#btn-refresh-models').addEventListener('click', loadTranscribeState);
 

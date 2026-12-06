@@ -834,6 +834,37 @@ func (s *Store) UpdateWatchProgressBySource(ctx context.Context, source, sourceI
 	return err
 }
 
+// DeleteVideo removes a video record (cascading chapters, subtitles, cues, checksums, and FTS5 triggers)
+// and prunes its channel record if no videos remain for that channel.
+func (s *Store) DeleteVideo(ctx context.Context, videoID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var chID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT channel_db_id FROM videos WHERE id = ?`, videoID).Scan(&chID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM videos WHERE id = ?`, videoID); err != nil {
+		return err
+	}
+
+	if chID.Valid {
+		_, _ = tx.ExecContext(ctx, `
+			DELETE FROM channels
+			WHERE id = ? AND NOT EXISTS (SELECT 1 FROM videos WHERE channel_db_id = ?)`,
+			chID.Int64, chID.Int64,
+		)
+	}
+	return tx.Commit()
+}
+
 // UpdateVideoMetadata updates user-editable metadata fields on a video (FTS5 updates via trigger).
 func (s *Store) UpdateVideoMetadata(ctx context.Context, videoID int64, title, uploaderName, description, uploadDate, language string) error {
 	res, err := s.db.ExecContext(ctx, `
